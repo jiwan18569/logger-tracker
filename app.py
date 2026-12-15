@@ -2,7 +2,7 @@ import streamlit as st
 import pandas as pd
 import plotly.express as px
 import json
-import os
+import requests
 from datetime import datetime, date
 from io import BytesIO
 import urllib.parse
@@ -14,7 +14,6 @@ st.set_page_config(
     layout="wide"
 )
 
-DATA_FILE = "tracker_data.json"
 REFERENCE_DATE = date(2026, 11, 16)
 
 # --- Default Initial Data ---
@@ -56,27 +55,7 @@ DEFAULT_DATA = {
     ]
 }
 
-# --- Storage & Helper Functions ---
-def load_data():
-    if os.path.exists(DATA_FILE):
-        with open(DATA_FILE, "r") as f:
-            return json.load(f)
-    save_data(DEFAULT_DATA)
-    return json.loads(json.dumps(DEFAULT_DATA))
-
-def save_data(data):
-    with open(DATA_FILE, "w") as f:
-        json.dump(data, f, indent=2)
-
-if "data" not in st.session_state:
-    st.session_state.data = load_data()
-if "tab4_unlocked" not in st.session_state:
-    st.session_state.tab4_unlocked = False
-if "unlocked_by" not in st.session_state:
-    st.session_state.unlocked_by = ""
-
-data = st.session_state.data
-
+# --- Helper Functions ---
 def parse_dt(d_str):
     return datetime.strptime(d_str, "%Y-%m-%d").date()
 
@@ -85,13 +64,13 @@ def diff_days_inclusive(start_str, end_str):
     e = parse_dt(end_str) if end_str else REFERENCE_DATE
     return max(0, (e - s).days + 1)
 
-def get_active_deployment(logger_id):
+def get_active_deployment(data, logger_id):
     for log in data["logs"]:
         if log["loggerId"] == logger_id and not log["returnDate"]:
             return log
     return None
 
-def compute_metrics():
+def compute_metrics_for(data):
     rows = []
     for a in data["assets"]:
         total_age = max(1, diff_days_inclusive(a["purchaseDate"], str(REFERENCE_DATE)))
@@ -130,40 +109,116 @@ def compute_metrics():
         })
     return pd.DataFrame(rows)
 
+def get_gsheet_url():
+    try:
+        return st.secrets.get("GSHEET_WEBAPP_URL", "").strip()
+    except Exception:
+        return ""
+
+def load_from_gsheet():
+    url = get_gsheet_url()
+    if url:
+        try:
+            resp = requests.get(url, timeout=10)
+            if resp.status_code == 200:
+                parsed = resp.json()
+                if isinstance(parsed, dict) and "assets" in parsed and "logs" in parsed:
+                    return parsed
+        except Exception as e:
+            st.warning(f"Google Sheet load warning: {e}")
+    return json.loads(json.dumps(DEFAULT_DATA))
+
+def save_to_gsheet(data):
+    url = get_gsheet_url()
+    if not url:
+        st.warning("⚠️ Google Sheet URL configured nahi hai. Streamlit Secrets mein GSHEET_WEBAPP_URL dalein.")
+        return
+
+    t1 = []
+    for a in data["assets"]:
+        act = get_active_deployment(data, a["id"])
+        loc = f"{act['vehicleId']} ({act['project']})" if act else ("Free - Lab" if a["status"] == "Operational" else a["status"])
+        t1.append({
+            "Logger ID": a["id"], "Make & Model": a["model"], "Category": a["category"],
+            "Serial Number": a["serial"], "Purchase Date": a["purchaseDate"], "Warranty Expiry": a["warrantyDate"],
+            "Calibration Due": a["calibDate"], "Health Status": a["status"], "Current Location": loc,
+            "Issue / Repair ETA": a.get("issueEta", "")
+        })
+
+    t2 = [
+        {
+            "Log ID": l["logId"], "Logger ID": l["loggerId"], "Vehicle ID": l["vehicleId"],
+            "Project": l["project"], "Test Type": l["testType"], "Issue Date": l["issueDate"],
+            "Return Date": l["returnDate"] or "Active (Ongoing)",
+            "Status": "Returned" if l["returnDate"] else "Active on Vehicle",
+            "Active Days": diff_days_inclusive(l["issueDate"], l["returnDate"]),
+            "Engineer": l["engineer"], "Remarks": l.get("remarks", "")
+        }
+        for l in data["logs"]
+    ]
+
+    t3 = compute_metrics_for(data).to_dict(orient="records")
+    t4 = [
+        {
+            "Name": r["name"], "Email": r["email"],
+            "Monday Mail": "Yes" if r["mondayDigest"] else "No",
+            "15-Day Calib Alert": "Yes" if r["calibAlert"] else "No",
+            "Tab 4 Admin Access": "Yes" if r["canEdit"] else "No"
+        }
+        for r in data["recipients"]
+    ]
+
+    payload = {
+        "rawState": data,
+        "sheets": {"tab1": t1, "tab2": t2, "tab3": t3, "tab4": t4}
+    }
+
+    try:
+        requests.post(url, json=payload, timeout=12)
+    except Exception as e:
+        st.error(f"Google Sheet Sync Error: {e}")
+
+# --- Initialize State ---
+if "data" not in st.session_state:
+    st.session_state.data = load_from_gsheet()
+if "tab4_unlocked" not in st.session_state:
+    st.session_state.tab4_unlocked = False
+if "unlocked_by" not in st.session_state:
+    st.session_state.unlocked_by = ""
+
+data = st.session_state.data
+
 def generate_excel_bytes():
     output = BytesIO()
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
-        # Tab 1
         t1 = []
         for a in data["assets"]:
-            act = get_active_deployment(a["id"])
+            act = get_active_deployment(data, a["id"])
             loc = f"{act['vehicleId']} ({act['project']})" if act else ("Free - Lab" if a["status"] == "Operational" else a["status"])
             t1.append({**a, "Current Location": loc})
         pd.DataFrame(t1).to_excel(writer, sheet_name="1_Master_Asset_Inventory", index=False)
 
-        # Tab 2
-        t2 = []
-        for l in data["logs"]:
-            t2.append({
-                **l,
-                "Status": "Returned" if l["returnDate"] else "Active on Vehicle",
-                "Active Days": diff_days_inclusive(l["issueDate"], l["returnDate"])
-            })
+        t2 = [
+            {**l, "Status": "Returned" if l["returnDate"] else "Active on Vehicle", "Active Days": diff_days_inclusive(l["issueDate"], l["returnDate"])}
+            for l in data["logs"]
+        ]
         pd.DataFrame(t2).to_excel(writer, sheet_name="2_Vehicle_Usage_Log", index=False)
-
-        # Tab 3
-        compute_metrics().to_excel(writer, sheet_name="3_Utilization_Dashboard", index=False)
-
-        # Tab 4
+        compute_metrics_for(data).to_excel(writer, sheet_name="3_Utilization_Dashboard", index=False)
         pd.DataFrame(data["recipients"]).drop(columns=["pin"], errors="ignore").to_excel(writer, sheet_name="4_Recipients_And_Access", index=False)
     return output.getvalue()
 
 # --- Header ---
-col_head1, col_head2 = st.columns([4, 1])
+col_head1, col_head2, col_head3 = st.columns([3.5, 1, 1])
 with col_head1:
     st.title("📟 Data Logger & Instrumentation Tracker")
-    st.caption(f"Centralized Asset Inventory, Vehicle Usage Tracing, Automated Mail Reminders & Access Control • Ref Date: {REFERENCE_DATE}")
+    sync_status = "🟢 Google Sheet Auto-Sync: ON" if get_gsheet_url() else "🟡 Local Session Mode (Add GSHEET_WEBAPP_URL in Secrets)"
+    st.caption(f"Ref Date: {REFERENCE_DATE} • {sync_status}")
 with col_head2:
+    st.write("")
+    if st.button("🔄 Sync Google Sheet", use_container_width=True):
+        save_to_gsheet(data)
+        st.success("Synced to Google Sheet!")
+with col_head3:
     st.write("")
     st.download_button(
         label="📥 Export Excel (.xlsx)",
@@ -191,23 +246,17 @@ with tab1:
 
     asset_rows = []
     for a in data["assets"]:
-        act = get_active_deployment(a["id"])
+        act = get_active_deployment(data, a["id"])
         loc = f"🚗 {act['vehicleId']} ({act['project']})" if act else ("🏢 Free - Lab" if a["status"] == "Operational" else a["status"])
         if filter_status != "All" and a["status"] != filter_status:
             continue
         if search_asset and search_asset.lower() not in f"{a['id']} {a['model']} {a['serial']} {loc}".lower():
             continue
         asset_rows.append({
-            "Logger ID": a["id"],
-            "Make & Model": a["model"],
-            "Category": a["category"],
-            "Serial No.": a["serial"],
-            "Purchase Date": a["purchaseDate"],
-            "Warranty Expiry": a["warrantyDate"],
-            "Calib. Due": a["calibDate"],
-            "Health Status": a["status"],
-            "Current Location": loc,
-            "Issue / Repair ETA": a["issueEta"]
+            "Logger ID": a["id"], "Make & Model": a["model"], "Category": a["category"],
+            "Serial No.": a["serial"], "Purchase Date": a["purchaseDate"], "Warranty Expiry": a["warrantyDate"],
+            "Calib. Due": a["calibDate"], "Health Status": a["status"], "Current Location": loc,
+            "Issue / Repair ETA": a.get("issueEta", "")
         })
 
     st.dataframe(pd.DataFrame(asset_rows), use_container_width=True, hide_index=True)
@@ -236,7 +285,7 @@ with tab1:
 
             r1, r2 = st.columns([1, 3])
             f_rep_days = r1.number_input("Repair Days", min_value=0, value=int(selected_edit["repairDays"]) if selected_edit else 0)
-            f_eta = r2.text_input("Issue / Repair ETA Notes", value=selected_edit["issueEta"] if selected_edit else "Healthy - Ready for deployment")
+            f_eta = r2.text_input("Issue / Repair ETA Notes", value=selected_edit.get("issueEta", "") if selected_edit else "Healthy - Ready for deployment")
 
             if st.form_submit_button("Save Logger Details"):
                 if not f_id or not f_model or not f_serial:
@@ -250,8 +299,8 @@ with tab1:
                             "purchaseDate": str(f_purch), "warrantyDate": str(f_warr), "calibDate": str(f_calib),
                             "status": f_stat, "repairDays": f_rep_days, "issueEta": f_eta
                         })
-                        save_data(data)
-                        st.success(f"Logger {f_id.upper()} added!")
+                        save_to_gsheet(data)
+                        st.success(f"Logger {f_id.upper()} saved to Google Sheet!")
                         st.rerun()
                 else:
                     selected_edit.update({
@@ -259,8 +308,8 @@ with tab1:
                         "purchaseDate": str(f_purch), "warrantyDate": str(f_warr), "calibDate": str(f_calib),
                         "status": f_stat, "repairDays": f_rep_days, "issueEta": f_eta
                     })
-                    save_data(data)
-                    st.success(f"Logger {f_id} updated!")
+                    save_to_gsheet(data)
+                    st.success(f"Logger {f_id} updated in Google Sheet!")
                     st.rerun()
 
 # ==============================================================================
@@ -272,7 +321,6 @@ with tab2:
     proj_filter = col_l2.selectbox("Project Filter", ["All"] + data["projects"])
     dep_filter = col_l3.selectbox("Deployment Status", ["All", "Active on Vehicle", "Returned"])
 
-    # Add New Deployment & Return Action
     exp1, exp2 = st.columns(2)
     with exp1.expander("🚚 Log New Deployment"):
         with st.form("new_dep_form"):
@@ -286,7 +334,6 @@ with tab2:
             dep_rem = st.text_input("Remarks")
             if st.form_submit_button("Save Deployment"):
                 if dep_veh and dep_test:
-                    # Auto-close any existing active deployment for same logger
                     for l in data["logs"]:
                         if l["loggerId"] == dep_logger and not l["returnDate"]:
                             l["returnDate"] = str(dep_iss)
@@ -296,8 +343,8 @@ with tab2:
                         "project": dep_proj, "testType": dep_test, "issueDate": str(dep_iss),
                         "returnDate": "", "engineer": dep_eng, "remarks": dep_rem
                     })
-                    save_data(data)
-                    st.success(f"Deployment {new_log_id} saved!")
+                    save_to_gsheet(data)
+                    st.success(f"Deployment {new_log_id} saved to Google Sheet!")
                     st.rerun()
 
     with exp2.expander("✅ Mark Active Logger Returned"):
@@ -310,13 +357,12 @@ with tab2:
                 for l in data["logs"]:
                     if l["logId"] == chosen_id:
                         l["returnDate"] = str(ret_date)
-                save_data(data)
-                st.success(f"{chosen_id} marked as returned!")
+                save_to_gsheet(data)
+                st.success(f"{chosen_id} marked as returned in Google Sheet!")
                 st.rerun()
         else:
             st.info("No active loggers currently on vehicles.")
 
-    # Render Usage Table
     log_rows = []
     for l in data["logs"]:
         is_act = not l["returnDate"]
@@ -328,17 +374,11 @@ with tab2:
         if log_search and log_search.lower() not in f"{l['logId']} {l['loggerId']} {l['vehicleId']} {l['engineer']}".lower():
             continue
         log_rows.append({
-            "Log ID": l["logId"],
-            "Logger ID": l["loggerId"],
-            "Vehicle ID": l["vehicleId"],
-            "Project": l["project"],
-            "Test Type": l["testType"],
-            "Issue Date": l["issueDate"],
-            "Return Date": "Active (Ongoing)" if is_act else l["returnDate"],
-            "Status": st_label,
+            "Log ID": l["logId"], "Logger ID": l["loggerId"], "Vehicle ID": l["vehicleId"],
+            "Project": l["project"], "Test Type": l["testType"], "Issue Date": l["issueDate"],
+            "Return Date": "Active (Ongoing)" if is_act else l["returnDate"], "Status": st_label,
             "Active Days": diff_days_inclusive(l["issueDate"], l["returnDate"]),
-            "Engineer": l["engineer"],
-            "Remarks": l["remarks"]
+            "Engineer": l["engineer"], "Remarks": l.get("remarks", "")
         })
 
     st.dataframe(pd.DataFrame(log_rows), use_container_width=True, hide_index=True)
@@ -347,9 +387,8 @@ with tab2:
 # TAB 3: UTILIZATION & PROCUREMENT DASHBOARD
 # ==============================================================================
 with tab3:
-    df_metrics = compute_metrics()
+    df_metrics = compute_metrics_for(data)
 
-    # 6 KPI Cards
     k1, k2, k3, k4, k5, k6 = st.columns(6)
     k1.metric("Total Loggers", len(data["assets"]))
     k2.metric("Operational", sum(1 for a in data["assets"] if a["status"] == "Operational"))
@@ -363,29 +402,21 @@ with tab3:
 
     with ch1:
         st.subheader("Asset Lifecycle Breakdown (Days)")
-        chart_df = df_metrics.melt(
-            id_vars=["Logger ID"],
-            value_vars=["Used Days", "Free / Idle Days", "Repair Days"],
-            var_name="Category",
-            value_name="Days"
-        )
-        fig = px.bar(
-            chart_df, x="Logger ID", y="Days", color="Category",
-            color_discrete_map={"Used Days": "#0d9488", "Free / Idle Days": "#94a3b8", "Repair Days": "#e11d48"}
-        )
+        chart_df = df_metrics.melt(id_vars=["Logger ID"], value_vars=["Used Days", "Free / Idle Days", "Repair Days"], var_name="Category", value_name="Days")
+        fig = px.bar(chart_df, x="Logger ID", y="Days", color="Category", color_discrete_map={"Used Days": "#0d9488", "Free / Idle Days": "#94a3b8", "Repair Days": "#e11d48"})
         st.plotly_chart(fig, use_container_width=True)
 
     with ch2:
         st.subheader("Project-Wise Deployment Summary")
-        proj_summary = []
-        for p in data["projects"]:
-            p_logs = [l for l in data["logs"] if l["project"] == p]
-            proj_summary.append({
+        proj_summary = [
+            {
                 "EV Project": p,
-                "Deployments": len(p_logs),
-                "Active Now": sum(1 for l in p_logs if not l["returnDate"]),
-                "Total Days": sum(diff_days_inclusive(l["issueDate"], l["returnDate"]) for l in p_logs)
-            })
+                "Deployments": sum(1 for l in data["logs"] if l["project"] == p),
+                "Active Now": sum(1 for l in data["logs"] if l["project"] == p and not l["returnDate"]),
+                "Total Days": sum(diff_days_inclusive(l["issueDate"], l["returnDate"]) for l in data["logs"] if l["project"] == p)
+            }
+            for p in data["projects"]
+        ]
         st.dataframe(pd.DataFrame(proj_summary), use_container_width=True, hide_index=True)
 
     st.subheader("Automated Asset Utilization & Capex Matrix")
@@ -395,7 +426,6 @@ with tab3:
 # TAB 4: MAIL REMINDERS & ACCESS CONTROL
 # ==============================================================================
 with tab4:
-    # PIN Unlock Section
     if not st.session_state.tab4_unlocked:
         with st.form("unlock_form"):
             u1, u2, u3 = st.columns([2, 2, 1])
@@ -420,14 +450,10 @@ with tab4:
     st.divider()
     m1, m2 = st.columns(2)
 
-    # Monday Mail Preview
     with m1:
         st.subheader("1. Weekly Monday Logger Digest")
         active_now = [l for l in data["logs"] if not l["returnDate"]]
-        mon_lines = [
-            f"- {l['vehicleId']} ({l['project']}) | {l['loggerId']} | {l['testType']} ({diff_days_inclusive(l['issueDate'], '')}d)"
-            for l in active_now
-        ]
+        mon_lines = [f"- {l['vehicleId']} ({l['project']}) | {l['loggerId']} | {l['testType']} ({diff_days_inclusive(l['issueDate'], '')}d)" for l in active_now]
         mon_subject = f"[VV&FD Weekly Status] Active Data Loggers — {REFERENCE_DATE}"
         mon_body = "Dear Team,\n\nActive Data Loggers on EV Prototypes:\n\n" + ("\n".join(mon_lines) if mon_lines else "None")
         st.text_area("Monday Email Preview", value=f"Subject: {mon_subject}\n\n{mon_body}", height=200)
@@ -437,17 +463,10 @@ with tab4:
             gmail_link = f"https://mail.google.com/mail/?view=cm&fs=1&to={urllib.parse.quote(to_emails)}&su={urllib.parse.quote(mon_subject)}&body={urllib.parse.quote(mon_body)}"
             st.link_button("📧 Open in Gmail Compose", gmail_link)
 
-    # 15-Day Calibration Preview
     with m2:
         st.subheader("2. 15th-Day Calibration Alert")
-        due_assets = [
-            a for a in data["assets"]
-            if a["status"] != "Scrapped" and (parse_dt(a["calibDate"]) - REFERENCE_DATE).days <= 95
-        ]
-        cal_lines = [
-            f"- {a['id']} ({a['model']}) | Due: {a['calibDate']} ({(parse_dt(a['calibDate']) - REFERENCE_DATE).days}d left)"
-            for a in due_assets
-        ]
+        due_assets = [a for a in data["assets"] if a["status"] != "Scrapped" and (parse_dt(a["calibDate"]) - REFERENCE_DATE).days <= 95]
+        cal_lines = [f"- {a['id']} ({a['model']}) | Due: {a['calibDate']} ({(parse_dt(a['calibDate']) - REFERENCE_DATE).days}d left)" for a in due_assets]
         cal_subject = f"[Calibration Alert] VV&FD Instrumentation Due — {REFERENCE_DATE}"
         cal_body = "Dear Team,\n\nInstruments due for calibration:\n\n" + ("\n".join(cal_lines) if cal_lines else "All valid.")
         st.text_area("Calibration Email Preview", value=f"Subject: {cal_subject}\n\n{cal_body}", height=200)
@@ -457,6 +476,5 @@ with tab4:
             gmail_cal = f"https://mail.google.com/mail/?view=cm&fs=1&to={urllib.parse.quote(to_cal)}&su={urllib.parse.quote(cal_subject)}&body={urllib.parse.quote(cal_body)}"
             st.link_button("🔔 Open Calibration Alert in Gmail", gmail_cal)
 
-    # Recipients Table
     st.subheader("3. Reminder Mail Recipients & Access Control List")
     st.dataframe(pd.DataFrame(data["recipients"]).drop(columns=["pin"], errors="ignore"), use_container_width=True, hide_index=True)
