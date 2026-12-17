@@ -460,4 +460,5 @@ with tab2:
 
     # --- Existing Vehicle Usage Log Filters & Table ---
     col_l1, col_l2, col_l3 = st.columns([2, 1, 1])
-    log
+    st.subheader("3. Reminder Mail Recipients & Access Control List")
+    st.dataframe(pd.DataFrame(data["recipients"]).drop(columns=["pin"], errors="ignore"), use_container_width=True, hide_index=True)
