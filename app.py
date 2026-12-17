@@ -9,10 +9,69 @@ import urllib.parse
 
 # --- Page Config ---
 st.set_page_config(
-    page_title="Data Logger & Instrumentation Tracker",
-    page_icon="📟",
+    page_title="Instruments Tracker | Hero MotoCorp",
     layout="wide"
 )
+
+# --- Clean Corporate CSS: Hide Streamlit branding + Professional Tab Buttons ---
+st.markdown("""
+<style>
+/* Hide Streamlit Top Bar, Fork/GitHub Icons, Link Icons & Bottom Badges */
+header[data-testid="stHeader"],
+[data-testid="stToolbar"],
+[data-testid="stHeaderActionElements"],
+[data-testid="stStatusWidget"],
+footer,
+.viewerBadge_container__r5tak,
+.viewerBadge_link__qRIco,
+div[class*="viewerBadge"],
+div[class*="StatusWidget"],
+a[href*="streamlit.io/cloud"] {
+    display: none !important;
+}
+
+.block-container {
+    padding-top: 1.2rem !important;
+    padding-bottom: 2rem !important;
+}
+
+/* Professional Button-Style Tabs */
+.stTabs [data-baseweb="tab-list"] {
+    gap: 10px;
+    background-color: transparent;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.25);
+    padding-bottom: 10px;
+    margin-bottom: 12px;
+}
+
+.stTabs [data-baseweb="tab"] {
+    height: 44px;
+    padding: 0px 18px;
+    border-radius: 10px;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    background-color: rgba(148, 163, 184, 0.08);
+    font-weight: 600;
+    font-size: 14px;
+    transition: all 0.2s ease;
+}
+
+.stTabs [data-baseweb="tab"]:hover {
+    border-color: #ef4444;
+    background-color: rgba(239, 68, 68, 0.08);
+}
+
+.stTabs [aria-selected="true"] {
+    background-color: #dc2626 !important;
+    color: #ffffff !important;
+    border-color: #dc2626 !important;
+    box-shadow: 0 2px 8px rgba(220, 38, 38, 0.28);
+}
+
+.stTabs [data-baseweb="tab-highlight"] {
+    display: none !important;
+}
+</style>
+""", unsafe_allow_html=True)
 
 REFERENCE_DATE = date(2026, 11, 16)
 
@@ -70,6 +129,14 @@ def get_active_deployment(data, logger_id):
             return log
     return None
 
+def get_brand(asset):
+    text = f"{asset.get('id', '')} {asset.get('model', '')}".lower()
+    if "vec" in text or "vector" in text:
+        return "Vector"
+    elif "ipe" in text or "ipetronik" in text:
+        return "IPEtronik"
+    return "Other"
+
 def compute_metrics_for(data):
     rows = []
     for a in data["assets"]:
@@ -95,6 +162,7 @@ def compute_metrics_for(data):
 
         rows.append({
             "Logger ID": a["id"],
+            "Brand": get_brand(a),
             "Make & Model": a["model"],
             "Purchase Date": a["purchaseDate"],
             "Status": a["status"],
@@ -131,7 +199,7 @@ def load_from_gsheet():
 def save_to_gsheet(data):
     url = get_gsheet_url()
     if not url:
-        st.warning("⚠️ Google Sheet URL configured nahi hai. Streamlit Secrets mein GSHEET_WEBAPP_URL dalein.")
+        st.warning("Google Sheet URL configured nahi hai. Streamlit Secrets mein GSHEET_WEBAPP_URL dalein.")
         return
 
     t1 = []
@@ -139,7 +207,7 @@ def save_to_gsheet(data):
         act = get_active_deployment(data, a["id"])
         loc = f"{act['vehicleId']} ({act['project']})" if act else ("Free - Lab" if a["status"] == "Operational" else a["status"])
         t1.append({
-            "Logger ID": a["id"], "Make & Model": a["model"], "Category": a["category"],
+            "Logger ID": a["id"], "Brand": get_brand(a), "Make & Model": a["model"], "Category": a["category"],
             "Serial Number": a["serial"], "Purchase Date": a["purchaseDate"], "Warranty Expiry": a["warrantyDate"],
             "Calibration Due": a["calibDate"], "Health Status": a["status"], "Current Location": loc,
             "Issue / Repair ETA": a.get("issueEta", "")
@@ -195,7 +263,7 @@ def generate_excel_bytes():
         for a in data["assets"]:
             act = get_active_deployment(data, a["id"])
             loc = f"{act['vehicleId']} ({act['project']})" if act else ("Free - Lab" if a["status"] == "Operational" else a["status"])
-            t1.append({**a, "Current Location": loc})
+            t1.append({**a, "Brand": get_brand(a), "Current Location": loc})
         pd.DataFrame(t1).to_excel(writer, sheet_name="1_Master_Asset_Inventory", index=False)
 
         t2 = [
@@ -207,12 +275,30 @@ def generate_excel_bytes():
         pd.DataFrame(data["recipients"]).drop(columns=["pin"], errors="ignore").to_excel(writer, sheet_name="4_Recipients_And_Access", index=False)
     return output.getvalue()
 
-# --- Header ---
+# --- Header with Hero MotoCorp Logo & "Instruments Tracker" Title ---
 col_head1, col_head2, col_head3 = st.columns([3.5, 1, 1])
 with col_head1:
-    st.title("📟 Data Logger & Instrumentation Tracker")
-    sync_status = "🟢 Google Sheet Auto-Sync: ON" if get_gsheet_url() else "🟡 Local Session Mode (Add GSHEET_WEBAPP_URL in Secrets)"
-    st.caption(f"Ref Date: {REFERENCE_DATE} • {sync_status}")
+    sync_dot = "🟢" if get_gsheet_url() else "🟡"
+    sync_text = "Google Sheet Auto-Sync: ON" if get_gsheet_url() else "Local Session Mode"
+    st.markdown(f"""
+    <div style="display:flex; align-items:center; gap:16px; margin-bottom:6px;">
+        <div style="background:#ffffff; padding:8px 14px; border-radius:10px; border:1px solid #e2e8f0; display:flex; align-items:center; gap:10px; box-shadow:0 1px 3px rgba(0,0,0,0.08);">
+            <svg width="28" height="32" viewBox="0 0 100 115" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M5 10 L35 0 L35 45 L65 30 L65 110 L35 95 L35 65 L5 80 Z" fill="#111827"/>
+                <path d="M65 0 L95 10 L95 105 L65 115 Z" fill="#dc2626"/>
+            </svg>
+            <div style="line-height:1.05;">
+                <span style="font-size:20px; font-weight:800; color:#dc2626; letter-spacing:0.5px;">Hero</span><br/>
+                <span style="font-size:9px; font-weight:700; color:#334155; letter-spacing:1.2px; text-transform:uppercase;">MotoCorp</span>
+            </div>
+        </div>
+        <div>
+            <div style="font-size:32px; font-weight:800; line-height:1.15; letter-spacing:-0.5px;">Instruments Tracker</div>
+            <div style="font-size:13px; color:#94a3b8; margin-top:4px;">Ref Date: {REFERENCE_DATE} &nbsp;•&nbsp; {sync_dot} {sync_text}</div>
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+
 with col_head2:
     st.write("")
     if st.button("🔄 Sync Google Sheet", use_container_width=True):
@@ -223,17 +309,17 @@ with col_head3:
     st.download_button(
         label="📥 Export Excel (.xlsx)",
         data=generate_excel_bytes(),
-        file_name=f"VVFD_Data_Logger_Tracker_{REFERENCE_DATE}.xlsx",
+        file_name=f"Hero_Instruments_Tracker_{REFERENCE_DATE}.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         use_container_width=True
     )
 
-# --- 4 Tabs ---
+# --- 4 Professional Button-Style Tabs ---
 tab1, tab2, tab3, tab4 = st.tabs([
-    f"1️⃣ Master Asset Inventory ({len(data['assets'])})",
-    f"2️⃣ Vehicle Usage Log ({len(data['logs'])})",
-    "3️⃣ Utilization & Procurement Dashboard",
-    "4️⃣ Mail Reminders & Access Control"
+    f"🗄️  Master Asset Inventory ({len(data['assets'])})",
+    f"🚗  Vehicle Usage Log ({len(data['logs'])})",
+    "📊  Utilization & Procurement",
+    "📧  Reminders & Access Control"
 ])
 
 # ==============================================================================
@@ -241,19 +327,19 @@ tab1, tab2, tab3, tab4 = st.tabs([
 # ==============================================================================
 with tab1:
     c1, c2 = st.columns([2, 1])
-    search_asset = c1.text_input("🔍 Search Logger ID, Model, Serial No., or Vehicle")
+    search_asset = c1.text_input("Search Logger ID, Model, Serial No., or Vehicle", placeholder="Type to search...")
     filter_status = c2.selectbox("Health Status Filter", ["All", "Operational", "Under Repair", "Faulty - Needs Repair", "Scrapped"])
 
     asset_rows = []
     for a in data["assets"]:
         act = get_active_deployment(data, a["id"])
-        loc = f"🚗 {act['vehicleId']} ({act['project']})" if act else ("🏢 Free - Lab" if a["status"] == "Operational" else a["status"])
+        loc = f"{act['vehicleId']} ({act['project']})" if act else ("Free - Lab" if a["status"] == "Operational" else a["status"])
         if filter_status != "All" and a["status"] != filter_status:
             continue
         if search_asset and search_asset.lower() not in f"{a['id']} {a['model']} {a['serial']} {loc}".lower():
             continue
         asset_rows.append({
-            "Logger ID": a["id"], "Make & Model": a["model"], "Category": a["category"],
+            "Logger ID": a["id"], "Brand": get_brand(a), "Make & Model": a["model"], "Category": a["category"],
             "Serial No.": a["serial"], "Purchase Date": a["purchaseDate"], "Warranty Expiry": a["warrantyDate"],
             "Calib. Due": a["calibDate"], "Health Status": a["status"], "Current Location": loc,
             "Issue / Repair ETA": a.get("issueEta", "")
@@ -261,7 +347,7 @@ with tab1:
 
     st.dataframe(pd.DataFrame(asset_rows), use_container_width=True, hide_index=True)
 
-    with st.expander("➕ Add / Edit Data Logger"):
+    with st.expander("➕ Add / Edit Instrument"):
         mode = st.radio("Action", ["Add New Logger", "Edit Existing Logger"], horizontal=True)
         selected_edit = None
         if mode == "Edit Existing Logger":
@@ -287,7 +373,7 @@ with tab1:
             f_rep_days = r1.number_input("Repair Days", min_value=0, value=int(selected_edit["repairDays"]) if selected_edit else 0)
             f_eta = r2.text_input("Issue / Repair ETA Notes", value=selected_edit.get("issueEta", "") if selected_edit else "Healthy - Ready for deployment")
 
-            if st.form_submit_button("Save Logger Details"):
+            if st.form_submit_button("Save Instrument Details"):
                 if not f_id or not f_model or not f_serial:
                     st.error("Please fill all required (*) fields.")
                 elif mode == "Add New Logger":
@@ -300,7 +386,7 @@ with tab1:
                             "status": f_stat, "repairDays": f_rep_days, "issueEta": f_eta
                         })
                         save_to_gsheet(data)
-                        st.success(f"Logger {f_id.upper()} saved to Google Sheet!")
+                        st.success(f"Instrument {f_id.upper()} saved to Google Sheet!")
                         st.rerun()
                 else:
                     selected_edit.update({
@@ -309,172 +395,69 @@ with tab1:
                         "status": f_stat, "repairDays": f_rep_days, "issueEta": f_eta
                     })
                     save_to_gsheet(data)
-                    st.success(f"Logger {f_id} updated in Google Sheet!")
+                    st.success(f"Instrument {f_id} updated in Google Sheet!")
                     st.rerun()
 
 # ==============================================================================
-# TAB 2: VEHICLE USAGE LOG
+# TAB 2: VEHICLE USAGE LOG + VECTOR vs IPEtronik UTILIZATION
 # ==============================================================================
 with tab2:
-    col_l1, col_l2, col_l3 = st.columns([2, 1, 1])
-    log_search = col_l1.text_input("🔍 Search Log ID, Logger, Vehicle, Engineer")
-    proj_filter = col_l2.selectbox("Project Filter", ["All"] + data["projects"])
-    dep_filter = col_l3.selectbox("Deployment Status", ["All", "Active on Vehicle", "Returned"])
+    # --- Vector vs IPEtronik Utilization Comparison Section ---
+    st.subheader("Company-Wise Instrument Utilization: Vector vs. IPEtronik")
+    asset_brand_map = {a["id"]: get_brand(a) for a in data["assets"]}
 
-    exp1, exp2 = st.columns(2)
-    with exp1.expander("🚚 Log New Deployment"):
-        with st.form("new_dep_form"):
-            dc1, dc2 = st.columns(2)
-            dep_logger = dc1.selectbox("Logger ID *", [a["id"] for a in data["assets"]])
-            dep_veh = dc2.text_input("Vehicle ID *", placeholder="e.g., EBAB-M1").upper()
-            dep_proj = dc1.selectbox("Project *", data["projects"])
-            dep_test = dc2.text_input("Test Type *", placeholder="e.g., Thermal Chamber")
-            dep_iss = dc1.date_input("Issue Date", value=REFERENCE_DATE)
-            dep_eng = dc2.text_input("Assigned Engineer", value="Jiwan Lal Shah")
-            dep_rem = st.text_input("Remarks")
-            if st.form_submit_button("Save Deployment"):
-                if dep_veh and dep_test:
-                    for l in data["logs"]:
-                        if l["loggerId"] == dep_logger and not l["returnDate"]:
-                            l["returnDate"] = str(dep_iss)
-                    new_log_id = f"LOG-{len(data['logs']) + 1:03d}"
-                    data["logs"].insert(0, {
-                        "logId": new_log_id, "loggerId": dep_logger, "vehicleId": dep_veh,
-                        "project": dep_proj, "testType": dep_test, "issueDate": str(dep_iss),
-                        "returnDate": "", "engineer": dep_eng, "remarks": dep_rem
-                    })
-                    save_to_gsheet(data)
-                    st.success(f"Deployment {new_log_id} saved to Google Sheet!")
-                    st.rerun()
+    brand_stats = {"Vector": {"units": 0, "deployments": 0, "active": 0, "days": 0},
+                   "IPEtronik": {"units": 0, "deployments": 0, "active": 0, "days": 0},
+                   "Other": {"units": 0, "deployments": 0, "active": 0, "days": 0}}
 
-    with exp2.expander("✅ Mark Active Logger Returned"):
-        active_logs = [l for l in data["logs"] if not l["returnDate"]]
-        if active_logs:
-            ret_choice = st.selectbox("Select Active Deployment", [f"{l['logId']} | {l['loggerId']} on {l['vehicleId']}" for l in active_logs])
-            ret_date = st.date_input("Return Date", value=REFERENCE_DATE)
-            if st.button("Confirm Return"):
-                chosen_id = ret_choice.split(" | ")[0]
-                for l in data["logs"]:
-                    if l["logId"] == chosen_id:
-                        l["returnDate"] = str(ret_date)
-                save_to_gsheet(data)
-                st.success(f"{chosen_id} marked as returned in Google Sheet!")
-                st.rerun()
-        else:
-            st.info("No active loggers currently on vehicles.")
+    for a in data["assets"]:
+        b = get_brand(a)
+        brand_stats[b]["units"] += 1
 
-    log_rows = []
     for l in data["logs"]:
-        is_act = not l["returnDate"]
-        st_label = "Active on Vehicle" if is_act else "Returned"
-        if proj_filter != "All" and l["project"] != proj_filter:
-            continue
-        if dep_filter != "All" and st_label != dep_filter:
-            continue
-        if log_search and log_search.lower() not in f"{l['logId']} {l['loggerId']} {l['vehicleId']} {l['engineer']}".lower():
-            continue
-        log_rows.append({
-            "Log ID": l["logId"], "Logger ID": l["loggerId"], "Vehicle ID": l["vehicleId"],
-            "Project": l["project"], "Test Type": l["testType"], "Issue Date": l["issueDate"],
-            "Return Date": "Active (Ongoing)" if is_act else l["returnDate"], "Status": st_label,
-            "Active Days": diff_days_inclusive(l["issueDate"], l["returnDate"]),
-            "Engineer": l["engineer"], "Remarks": l.get("remarks", "")
-        })
+        b = asset_brand_map.get(l["loggerId"], "Other")
+        brand_stats[b]["deployments"] += 1
+        if not l["returnDate"]:
+            brand_stats[b]["active"] += 1
+        brand_stats[b]["days"] += diff_days_inclusive(l["issueDate"], l["returnDate"])
 
-    st.dataframe(pd.DataFrame(log_rows), use_container_width=True, hide_index=True)
+    total_logged_days = max(1, sum(v["days"] for v in brand_stats.values()))
+    vec_pct = (brand_stats["Vector"]["days"] / total_logged_days) * 100
+    ipe_pct = (brand_stats["IPEtronik"]["days"] / total_logged_days) * 100
 
-# ==============================================================================
-# TAB 3: UTILIZATION & PROCUREMENT DASHBOARD
-# ==============================================================================
-with tab3:
-    df_metrics = compute_metrics_for(data)
-
-    k1, k2, k3, k4, k5, k6 = st.columns(6)
-    k1.metric("Total Loggers", len(data["assets"]))
-    k2.metric("Operational", sum(1 for a in data["assets"] if a["status"] == "Operational"))
-    k3.metric("Repair / Faulty", sum(1 for a in data["assets"] if a["status"] in ["Under Repair", "Faulty - Needs Repair"]))
-    k4.metric("Active on Vehicle", sum(1 for l in data["logs"] if not l["returnDate"]))
-    k5.metric("Avg Utilization", f"{df_metrics['Utilization %'].mean():.1f}%")
-    k6.metric("Total Idle Days", f"{df_metrics['Free / Idle Days'].sum():,}")
-
-    st.divider()
-    ch1, ch2 = st.columns([3, 2])
-
-    with ch1:
-        st.subheader("Asset Lifecycle Breakdown (Days)")
-        chart_df = df_metrics.melt(id_vars=["Logger ID"], value_vars=["Used Days", "Free / Idle Days", "Repair Days"], var_name="Category", value_name="Days")
-        fig = px.bar(chart_df, x="Logger ID", y="Days", color="Category", color_discrete_map={"Used Days": "#0d9488", "Free / Idle Days": "#94a3b8", "Repair Days": "#e11d48"})
-        st.plotly_chart(fig, use_container_width=True)
-
-    with ch2:
-        st.subheader("Project-Wise Deployment Summary")
-        proj_summary = [
-            {
-                "EV Project": p,
-                "Deployments": sum(1 for l in data["logs"] if l["project"] == p),
-                "Active Now": sum(1 for l in data["logs"] if l["project"] == p and not l["returnDate"]),
-                "Total Days": sum(diff_days_inclusive(l["issueDate"], l["returnDate"]) for l in data["logs"] if l["project"] == p)
-            }
-            for p in data["projects"]
-        ]
-        st.dataframe(pd.DataFrame(proj_summary), use_container_width=True, hide_index=True)
-
-    st.subheader("Automated Asset Utilization & Capex Matrix")
-    st.dataframe(df_metrics, use_container_width=True, hide_index=True)
-
-# ==============================================================================
-# TAB 4: MAIL REMINDERS & ACCESS CONTROL
-# ==============================================================================
-with tab4:
-    if not st.session_state.tab4_unlocked:
-        with st.form("unlock_form"):
-            u1, u2, u3 = st.columns([2, 2, 1])
-            admins = [r for r in data["recipients"] if r["canEdit"]]
-            sel_admin = u1.selectbox("Authorized Admin", [a["name"] for a in admins])
-            pin_in = u2.text_input("Admin Security PIN", type="password", placeholder="Default: 18569")
-            u3.write("")
-            if u3.form_submit_button("🔓 Unlock Tab 4"):
-                admin_obj = next(a for a in admins if a["name"] == sel_admin)
-                if pin_in == admin_obj.get("pin", "18569"):
-                    st.session_state.tab4_unlocked = True
-                    st.session_state.unlocked_by = sel_admin
-                    st.rerun()
-                else:
-                    st.error("Invalid Security PIN!")
-    else:
-        st.success(f"🔓 Unlocked by **{st.session_state.unlocked_by}**")
-        if st.button("🔒 Lock Access Control"):
-            st.session_state.tab4_unlocked = False
-            st.rerun()
+    b1, b2, b3, b4 = st.columns([1.2, 1.2, 1.2, 2])
+    b1.metric(
+        "Vector Logged Days",
+        f"{brand_stats['Vector']['days']} d",
+        f"{vec_pct:.1f}% Share • {brand_stats['Vector']['active']} Active"
+    )
+    b2.metric(
+        "IPEtronik Logged Days",
+        f"{brand_stats['IPEtronik']['days']} d",
+        f"{ipe_pct:.1f}% Share • {brand_stats['IPEtronik']['active']} Active"
+    )
+    leading_brand = "Vector" if brand_stats["Vector"]["days"] >= brand_stats["IPEtronik"]["days"] else "IPEtronik"
+    b3.metric(
+        "Most Used Brand",
+        leading_brand,
+        f"{abs(brand_stats['Vector']['days'] - brand_stats['IPEtronik']['days'])} d difference"
+    )
+    with b4:
+        brand_df = pd.DataFrame([
+            {"Company": "Vector", "Logged Days": brand_stats["Vector"]["days"], "Deployments": brand_stats["Vector"]["deployments"]},
+            {"Company": "IPEtronik", "Logged Days": brand_stats["IPEtronik"]["days"], "Deployments": brand_stats["IPEtronik"]["deployments"]},
+            {"Company": "Other", "Logged Days": brand_stats["Other"]["days"], "Deployments": brand_stats["Other"]["deployments"]},
+        ])
+        fig_brand = px.bar(
+            brand_df, x="Company", y="Logged Days", color="Company", text="Logged Days",
+            color_discrete_map={"Vector": "#dc2626", "IPEtronik": "#0d9488", "Other": "#64748b"},
+            height=175
+        )
+        fig_brand.update_layout(margin=dict(l=0, r=0, t=5, b=0), showlegend=False)
+        st.plotly_chart(fig_brand, use_container_width=True)
 
     st.divider()
-    m1, m2 = st.columns(2)
 
-    with m1:
-        st.subheader("1. Weekly Monday Logger Digest")
-        active_now = [l for l in data["logs"] if not l["returnDate"]]
-        mon_lines = [f"- {l['vehicleId']} ({l['project']}) | {l['loggerId']} | {l['testType']} ({diff_days_inclusive(l['issueDate'], '')}d)" for l in active_now]
-        mon_subject = f"[VV&FD Weekly Status] Active Data Loggers — {REFERENCE_DATE}"
-        mon_body = "Dear Team,\n\nActive Data Loggers on EV Prototypes:\n\n" + ("\n".join(mon_lines) if mon_lines else "None")
-        st.text_area("Monday Email Preview", value=f"Subject: {mon_subject}\n\n{mon_body}", height=200)
-
-        if st.session_state.tab4_unlocked:
-            to_emails = ",".join(r["email"] for r in data["recipients"] if r["mondayDigest"])
-            gmail_link = f"https://mail.google.com/mail/?view=cm&fs=1&to={urllib.parse.quote(to_emails)}&su={urllib.parse.quote(mon_subject)}&body={urllib.parse.quote(mon_body)}"
-            st.link_button("📧 Open in Gmail Compose", gmail_link)
-
-    with m2:
-        st.subheader("2. 15th-Day Calibration Alert")
-        due_assets = [a for a in data["assets"] if a["status"] != "Scrapped" and (parse_dt(a["calibDate"]) - REFERENCE_DATE).days <= 95]
-        cal_lines = [f"- {a['id']} ({a['model']}) | Due: {a['calibDate']} ({(parse_dt(a['calibDate']) - REFERENCE_DATE).days}d left)" for a in due_assets]
-        cal_subject = f"[Calibration Alert] VV&FD Instrumentation Due — {REFERENCE_DATE}"
-        cal_body = "Dear Team,\n\nInstruments due for calibration:\n\n" + ("\n".join(cal_lines) if cal_lines else "All valid.")
-        st.text_area("Calibration Email Preview", value=f"Subject: {cal_subject}\n\n{cal_body}", height=200)
-
-        if st.session_state.tab4_unlocked:
-            to_cal = ",".join(r["email"] for r in data["recipients"] if r["calibAlert"])
-            gmail_cal = f"https://mail.google.com/mail/?view=cm&fs=1&to={urllib.parse.quote(to_cal)}&su={urllib.parse.quote(cal_subject)}&body={urllib.parse.quote(cal_body)}"
-            st.link_button("🔔 Open Calibration Alert in Gmail", gmail_cal)
-
-    st.subheader("3. Reminder Mail Recipients & Access Control List")
-    st.dataframe(pd.DataFrame(data["recipients"]).drop(columns=["pin"], errors="ignore"), use_container_width=True, hide_index=True)
+    # --- Existing Vehicle Usage Log Filters & Table ---
+    col_l1, col_l2, col_l3 = st.columns([2, 1, 1])
+    log
