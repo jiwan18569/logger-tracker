@@ -2,6 +2,7 @@ import streamlit as st
 import pandas as pd
 import plotly.express as px
 import json
+import os
 import requests
 from datetime import datetime, date
 from io import BytesIO
@@ -253,6 +254,7 @@ if "unlocked_by" not in st.session_state:
     st.session_state.unlocked_by = ""
 
 data = st.session_state.data
+asset_brand_map = {a["id"]: get_brand(a) for a in data["assets"]}
 
 def generate_excel_bytes():
     output = BytesIO()
@@ -273,36 +275,43 @@ def generate_excel_bytes():
         pd.DataFrame(data["recipients"]).drop(columns=["pin"], errors="ignore").to_excel(writer, sheet_name="4_Recipients_And_Access", index=False)
     return output.getvalue()
 
-# --- Header with Hero MotoCorp Logo & "Instruments Tracker" Title ---
-col_head1, col_head2, col_head3 = st.columns([3.5, 1, 1])
-with col_head1:
+# --- Header with Hero Logo & "Instruments Tracker" Title ---
+col_logo, col_title, col_sync, col_exp = st.columns([1.1, 2.7, 1, 1])
+
+with col_logo:
+    st.write("")
+    if os.path.exists("hero_logo.png"):
+        st.image("hero_logo.png", width=160)
+    else:
+        # Exact geometric Hero MotoCorp logo fallback if hero_logo.png isn't uploaded yet
+        st.markdown("""
+        <div style="display:flex; align-items:center; gap:10px; padding-top:2px;">
+            <svg width="155" height="44" viewBox="0 0 210 60" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M4 10 L18 20 L18 56 L4 44 Z" fill="#e11d2a"/>
+                <path d="M26 2 L42 13 L26 26 Z" fill="#0f0f0f"/>
+                <path d="M26 42 L42 30 L42 54 Z" fill="#0f0f0f"/>
+                <text x="58" y="45" font-family="Arial, Helvetica, sans-serif" font-weight="800" font-size="44" fill="#e11d2a" letter-spacing="1">Hero</text>
+            </svg>
+        </div>
+        """, unsafe_allow_html=True)
+
+with col_title:
     sync_dot = "🟢" if get_gsheet_url() else "🟡"
     sync_text = "Google Sheet Auto-Sync: ON" if get_gsheet_url() else "Local Session Mode"
     st.markdown(f"""
-    <div style="display:flex; align-items:center; gap:16px; margin-bottom:6px;">
-        <div style="background:#ffffff; padding:8px 14px; border-radius:10px; border:1px solid #e2e8f0; display:flex; align-items:center; gap:10px; box-shadow:0 1px 3px rgba(0,0,0,0.08);">
-            <svg width="28" height="32" viewBox="0 0 100 115" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <path d="M5 10 L35 0 L35 45 L65 30 L65 110 L35 95 L35 65 L5 80 Z" fill="#111827"/>
-                <path d="M65 0 L95 10 L95 105 L65 115 Z" fill="#dc2626"/>
-            </svg>
-            <div style="line-height:1.05;">
-                <span style="font-size:20px; font-weight:800; color:#dc2626; letter-spacing:0.5px;">Hero</span><br/>
-                <span style="font-size:9px; font-weight:700; color:#334155; letter-spacing:1.2px; text-transform:uppercase;">MotoCorp</span>
-            </div>
-        </div>
-        <div>
-            <div style="font-size:32px; font-weight:800; line-height:1.15; letter-spacing:-0.5px;">Instruments Tracker</div>
-            <div style="font-size:13px; color:#94a3b8; margin-top:4px;">Ref Date: {REFERENCE_DATE} &nbsp;•&nbsp; {sync_dot} {sync_text}</div>
-        </div>
+    <div style="padding-top:2px;">
+        <div style="font-size:32px; font-weight:800; line-height:1.1; letter-spacing:-0.5px;">Instruments Tracker</div>
+        <div style="font-size:13px; color:#94a3b8; margin-top:4px;">Ref Date: {REFERENCE_DATE} &nbsp;•&nbsp; {sync_dot} {sync_text}</div>
     </div>
     """, unsafe_allow_html=True)
 
-with col_head2:
+with col_sync:
     st.write("")
     if st.button("🔄 Sync Google Sheet", use_container_width=True):
         save_to_gsheet(data)
         st.success("Synced to Google Sheet!")
-with col_head3:
+
+with col_exp:
     st.write("")
     st.download_button(
         label="📥 Export Excel (.xlsx)",
@@ -397,55 +406,9 @@ with tab1:
                     st.rerun()
 
 # ==============================================================================
-# TAB 2: VEHICLE USAGE LOG + VECTOR vs IPEtronik UTILIZATION
+# TAB 2: VEHICLE USAGE LOG
 # ==============================================================================
 with tab2:
-    st.subheader("Company-Wise Instrument Utilization: Vector vs. IPEtronik")
-    asset_brand_map = {a["id"]: get_brand(a) for a in data["assets"]}
-
-    brand_stats = {
-        "Vector": {"units": 0, "deployments": 0, "active": 0, "days": 0},
-        "IPEtronik": {"units": 0, "deployments": 0, "active": 0, "days": 0},
-        "Other": {"units": 0, "deployments": 0, "active": 0, "days": 0}
-    }
-
-    for a in data["assets"]:
-        b = get_brand(a)
-        brand_stats[b]["units"] += 1
-
-    for l in data["logs"]:
-        b = asset_brand_map.get(l["loggerId"], "Other")
-        brand_stats[b]["deployments"] += 1
-        if not l["returnDate"]:
-            brand_stats[b]["active"] += 1
-        brand_stats[b]["days"] += diff_days_inclusive(l["issueDate"], l["returnDate"])
-
-    total_logged_days = max(1, sum(v["days"] for v in brand_stats.values()))
-    vec_pct = (brand_stats["Vector"]["days"] / total_logged_days) * 100
-    ipe_pct = (brand_stats["IPEtronik"]["days"] / total_logged_days) * 100
-
-    b1, b2, b3, b4 = st.columns([1.2, 1.2, 1.2, 2])
-    b1.metric("Vector Logged Days", f"{brand_stats['Vector']['days']} d", f"{vec_pct:.1f}% Share • {brand_stats['Vector']['active']} Active")
-    b2.metric("IPEtronik Logged Days", f"{brand_stats['IPEtronik']['days']} d", f"{ipe_pct:.1f}% Share • {brand_stats['IPEtronik']['active']} Active")
-    leading_brand = "Vector" if brand_stats["Vector"]["days"] >= brand_stats["IPEtronik"]["days"] else "IPEtronik"
-    b3.metric("Most Used Brand", leading_brand, f"{abs(brand_stats['Vector']['days'] - brand_stats['IPEtronik']['days'])} d difference")
-
-    with b4:
-        brand_df = pd.DataFrame([
-            {"Company": "Vector", "Logged Days": brand_stats["Vector"]["days"], "Deployments": brand_stats["Vector"]["deployments"]},
-            {"Company": "IPEtronik", "Logged Days": brand_stats["IPEtronik"]["days"], "Deployments": brand_stats["IPEtronik"]["deployments"]},
-            {"Company": "Other", "Logged Days": brand_stats["Other"]["days"], "Deployments": brand_stats["Other"]["deployments"]},
-        ])
-        fig_brand = px.bar(
-            brand_df, x="Company", y="Logged Days", color="Company", text="Logged Days",
-            color_discrete_map={"Vector": "#dc2626", "IPEtronik": "#0d9488", "Other": "#64748b"},
-            height=175
-        )
-        fig_brand.update_layout(margin=dict(l=0, r=0, t=5, b=0), showlegend=False)
-        st.plotly_chart(fig_brand, use_container_width=True)
-
-    st.divider()
-
     col_l1, col_l2, col_l3 = st.columns([2, 1, 1])
     log_search = col_l1.text_input("Search Log ID, Logger, Vehicle, Engineer", placeholder="Type to search...")
     proj_filter = col_l2.selectbox("Project Filter", ["All"] + data["projects"])
@@ -514,7 +477,7 @@ with tab2:
     st.dataframe(pd.DataFrame(log_rows), use_container_width=True, hide_index=True)
 
 # ==============================================================================
-# TAB 3: UTILIZATION & PROCUREMENT DASHBOARD
+# TAB 3: UTILIZATION & PROCUREMENT DASHBOARD (Includes Company-Wise Bar Chart)
 # ==============================================================================
 with tab3:
     df_metrics = compute_metrics_for(data)
@@ -528,8 +491,52 @@ with tab3:
     k6.metric("Total Idle Days", f"{df_metrics['Free / Idle Days'].sum():,}")
 
     st.divider()
-    ch1, ch2 = st.columns([3, 2])
 
+    # --- Company-Wise Instrument Utilization: Vector vs. IPEtronik (Moved here from Tab 2) ---
+    st.subheader("Company-Wise Instrument Utilization: Vector vs. IPEtronik")
+    brand_stats = {
+        "Vector": {"units": 0, "deployments": 0, "active": 0, "days": 0},
+        "IPEtronik": {"units": 0, "deployments": 0, "active": 0, "days": 0},
+        "Other": {"units": 0, "deployments": 0, "active": 0, "days": 0}
+    }
+
+    for a in data["assets"]:
+        brand_stats[get_brand(a)]["units"] += 1
+
+    for l in data["logs"]:
+        b = asset_brand_map.get(l["loggerId"], "Other")
+        brand_stats[b]["deployments"] += 1
+        if not l["returnDate"]:
+            brand_stats[b]["active"] += 1
+        brand_stats[b]["days"] += diff_days_inclusive(l["issueDate"], l["returnDate"])
+
+    total_logged_days = max(1, sum(v["days"] for v in brand_stats.values()))
+    vec_pct = (brand_stats["Vector"]["days"] / total_logged_days) * 100
+    ipe_pct = (brand_stats["IPEtronik"]["days"] / total_logged_days) * 100
+
+    b1, b2, b3, b4 = st.columns([1.2, 1.2, 1.2, 2.2])
+    b1.metric("Vector Logged Days", f"{brand_stats['Vector']['days']} d", f"{vec_pct:.1f}% Share • {brand_stats['Vector']['active']} Active")
+    b2.metric("IPEtronik Logged Days", f"{brand_stats['IPEtronik']['days']} d", f"{ipe_pct:.1f}% Share • {brand_stats['IPEtronik']['active']} Active")
+    leading_brand = "Vector" if brand_stats["Vector"]["days"] >= brand_stats["IPEtronik"]["days"] else "IPEtronik"
+    b3.metric("Most Used Brand", leading_brand, f"{abs(brand_stats['Vector']['days'] - brand_stats['IPEtronik']['days'])} d difference")
+
+    with b4:
+        brand_df = pd.DataFrame([
+            {"Company": "Vector", "Logged Days": brand_stats["Vector"]["days"], "Deployments": brand_stats["Vector"]["deployments"]},
+            {"Company": "IPEtronik", "Logged Days": brand_stats["IPEtronik"]["days"], "Deployments": brand_stats["IPEtronik"]["deployments"]},
+            {"Company": "Other", "Logged Days": brand_stats["Other"]["days"], "Deployments": brand_stats["Other"]["deployments"]},
+        ])
+        fig_brand = px.bar(
+            brand_df, x="Company", y="Logged Days", color="Company", text="Logged Days",
+            color_discrete_map={"Vector": "#dc2626", "IPEtronik": "#0d9488", "Other": "#64748b"},
+            height=210
+        )
+        fig_brand.update_layout(margin=dict(l=0, r=0, t=10, b=0), showlegend=False)
+        st.plotly_chart(fig_brand, use_container_width=True)
+
+    st.divider()
+
+    ch1, ch2 = st.columns([3, 2])
     with ch1:
         st.subheader("Asset Lifecycle Breakdown (Days)")
         chart_df = df_metrics.melt(id_vars=["Logger ID"], value_vars=["Used Days", "Free / Idle Days", "Repair Days"], var_name="Category", value_name="Days")
